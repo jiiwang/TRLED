@@ -1,0 +1,12 @@
+/build/
+/build-sanitize/
+/TEST/output/
+/test-output/
+*.dSYM/
+*.o
+*.a
+*.mtx
+*.vectors.bin
+*.csv
+.DS_Store
+__pycache__/

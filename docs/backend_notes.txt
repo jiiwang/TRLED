@@ -1,0 +1,52 @@
+Vendored serial real nuTRLan backend: local modifications
+
+Source provenance: copied from the existing Study/TRLED project. The original
+license and file notices are retained in vendor/nutrlan/LICENSE and the source.
+This is a modified version of that backend, not the original LBNL release.
+
+Only the serial real implementation is built: dsort2.c, dstqrb.c, trlan.c,
+trlaux.c, trlcore.c, restart.c, trlmap.c, and trl_comm_none.c. The build defines
+BLAS and TRLAN_NO_SSTEP; MPI, complex eigensolvers, and s-step mode are excluded.
+The Fortran BLAS/LAPACK integer interface remains LP64 (32-bit integers).
+
+Timing ABI:
+- Public trlan.h now enables the wide timer layout for every consumer and uses
+  an explicit int64_t trl_clock_t for all timer fields, including I/O timers.
+- trl_clk has a matching 64-bit declaration and implementation. It reads
+  CLOCK_MONOTONIC and returns microseconds, with a rate of 1,000,000 per second.
+- These are wall-clock kernel measurements, not summed CPU time over threads.
+- Rebuild the backend and every caller together. Do not mix this public
+  header or new adapter with the old prebuilt libnutrlan.a: their structs are
+  not binary compatible. This repository builds its own archive from source.
+- The timing-based restart schemes may choose a different restart trajectory
+  when their measured costs change. The ordinary Lanczos arithmetic is retained.
+
+Memory and indexing:
+- trlan validates its main arguments and computes base/misc workspace element
+  counts in 64-bit arithmetic before narrowing to legacy integer indexing.
+- It rejects counts or the combined workspace above INT_MAX with status -7,
+  instead of overflowing the allocation/comparison arithmetic. Byte products
+  are also checked against SIZE_MAX.
+- Workspace allocation status is checked before initializing buffers; partial
+  allocations are reclaimed on failure instead of dereferencing NULL.
+- The Lanczos integer workspace uses calloc and handles allocation failure
+  with status -6. A zero-length optional workspace is not passed to memcpy.
+- Matrix dimensions and workspace indexing are still limited by LP64 int.
+  The API performs additional output-capacity and byte-count preflight checks.
+
+Other concrete undefined-behavior fixes:
+- Convergence-test scheduling multiplies in int64_t and saturates at INT_MAX.
+  Restart/checkpoint scheduling additions likewise avoid signed overflow.
+- FLOP-counter products are promoted before multiplication. Diagnostic nrow^2
+  thresholds are evaluated in floating point, and adaptive cost products are
+  promoted before multiplication.
+- The internal d_sign and gap_ratio_ helpers have static inline linkage,
+  permitting unoptimized and sanitized builds under C99 inline semantics.
+- A verbose orthogonalization diagnostic dereferences the residual-norm
+  pointer instead of passing that pointer to printf as a floating value.
+
+Scope: these fixes are for the built serial real execution path. The original
+headers and source may still describe historical interfaces outside that path.
+Whole-backend sanitizers instrument this vendored C code, not the system
+BLAS/LAPACK implementation. The old project and its archived results are not
+modified, and historical timing values are not rewritten by these changes.

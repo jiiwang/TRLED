@@ -1,0 +1,40 @@
+Validation on 2026-12-08
+Platform: Intel x86_64 MacBook Pro, macOS 15.8.3; Apple Accelerate BLAS/LAPACK.
+
+Passed:
+- Native source build, including the vendored real serial nuTRLan backend.
+- Numerical/API suite: known diagonal spectra; nondivisible batch targets;
+  single and small batches; rotated operators and padded leading dimensions;
+  repeated eigenvalues and a target cutting a repeated cluster; indefinite
+  operators; 2D Laplacian; optional/short workspace; repeated calls;
+  invalid inputs; nonfinite callback output; iteration budget failure;
+  size-overflow guards; bounded final consistency probes.
+- Independent original-operator residual and global Gram-matrix checks on
+  the numerical test cases, including vectors from different batches.
+- Deterministic allocation-failure tests for all seven initial adapter buffers
+  and both allocations used when shrinking the final probe workspace.
+  These check cleanup, caller ownership/padding, and verified partial results.
+- C++17 public-header/link compatibility, including the 64-bit timer ABI.
+- CLI end-to-end diagonal and tridiagonal known spectra; saved binary vectors
+  and CSV residuals independently checked; symmetric input expansion;
+  duplicate coalescing; headerless legacy input; malformed/nonfinite and
+  nonsymmetric input rejection; existing and nonexistent output-path aliases.
+- AddressSanitizer and UndefinedBehaviorSanitizer on the adapter, CLI, tests,
+  and ALL included backend C sources (system BLAS/LAPACK is not instrumented).
+- Clang static analysis of the adapter, matrix reader, and CLI.
+- macOS leaks --atExit on the numerical/API suite, including 20 repeated calls:
+  0 leaks for 0 total leaked bytes.
+
+Actual local Si34H36 file, read-only dry run:
+- Legacy headerless symmetric coordinate format recognized.
+- n=97,569; expanded CSR nnz=5,156,379.
+- Requested 9,756 smallest pairs; nominal batches=2; automatic maxlan=9,756.
+- Dimensions and sizing preflight passed without starting an eigensolve.
+
+Scope:
+- No full 10% Si34H36 solve was run with this new implementation.
+- The prior 35h37m result belongs to the legacy memory-fixed driver.
+- No speedup or peak-memory claim for the new large problem is established.
+- Backend failures can still occur for particular spectra/configurations and
+  are returned as failures; the consistency check is not a completeness proof.
+- Linux and hosted CI results are separate from these local Mac checks.

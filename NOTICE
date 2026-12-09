@@ -1,0 +1,14 @@
+TRLED contains a modified serial, real-arithmetic subset of nuTRLan
+(TRLan, LBNL Case No. 2108, version v.1 / nu0.2).
+The original license is reproduced in vendor/nutrlan/LICENSE.
+Original notices in the source files have been retained.
+
+This distribution has been modified from the version obtained from
+Berkeley Lab. Backend changes include checked workspace allocation,
+wide timing counters, and fixes identified by sanitizer validation.
+See docs/backend_notes.txt and git history for details.
+
+The public TRLED adapter, example drivers, and tests are separate from
+the original nuTRLan experimental drivers. No license for this new code
+is selected by this private research repository. The existing nuTRLan
+license continues to govern the included third-party code.

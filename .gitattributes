@@ -1,0 +1,2 @@
+# Preserve the imported third-party source layout.
+vendor/nutrlan/** -whitespace
