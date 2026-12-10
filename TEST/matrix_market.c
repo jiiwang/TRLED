@@ -89,7 +89,7 @@ static void usage(FILE *stream)
         "  --eigenvectors FILE        Write column-major native-endian double vectors\n"
         "  --dry-run                  Read matrix and validate sizing without solving\n"
         "  --help                     Show this help\n"
-        "Additional small solves check the smallest retained set after the nominal batches.\n");
+        "Each batch targets ceil(ned/ndf) pairs; exactly ned pairs are written.\n");
 }
 
 static char *normalized_destination(const char *path)

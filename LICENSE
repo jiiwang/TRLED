@@ -150,3 +150,16 @@ This Agreement is binding upon and shall inure to the benefit of Berkeley
 Lab, its successors and assigns.  This Agreement represents the entire
 understanding of the parties, and supersedes all previous communications,
 written or oral, relating to the subject of this Agreement. (rev 010903)
+
+------------------------------------------------------------------------
+Modification Notice (TRLED)
+
+TRLED includes a modified serial, real-arithmetic subset of nuTRLan
+(TRLan, LBNL Case No. 2108, version v.1 / nu0.2) in INC/ and SRC/,
+retaining the original copyright notices in the source files. In
+accordance with Clause 1(ii) above, note that the nuTRLan backend in
+this distribution has been modified from the version originally
+obtained from Berkeley Lab (checked workspace allocation, 64-bit
+monotonic timing counters, and integer-overflow fixes along the serial
+real execution path). The TRLED public interface (INC/trled.h,
+SRC/trled.c) and programs in TEST/ are separate additions.

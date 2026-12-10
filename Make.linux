@@ -1,0 +1,38 @@
+############################################################
+# TRLED make include file: Linux (GCC/Clang + BLAS/LAPACK)
+# Usage: cp Make.linux Make.inc
+############################################################
+
+# Compilers and tools
+CC      = gcc
+LOADER  = $(CC)
+AR      = ar
+ARFLAGS = rcs
+
+# Compilation flags
+# Required backend defines: LP64 Fortran BLAS, no s-step, 64-bit monotonic timer
+DEFS    = -DBLAS -DTRLAN_NO_SSTEP -D__CLK_CLOCK
+OPT     = -O3 -g -std=gnu11
+DEBUG   = -Wall -Wextra
+
+# Paths (TOP is set by the invoking Makefile)
+TRLED   = $(TOP)/libtrled.a
+INC     = -I$(TOP)/INC
+
+# External libraries (LP64 32-bit integer BLAS and LAPACK)
+# Option 1 (default): system/reference LAPACK and BLAS
+LAPACK  = -llapack
+BLAS    = -lblas
+# Option 2: OpenBLAS (uncomment below and comment out Option 1;
+# set OPENBLAS_NUM_THREADS in the environment to control thread count)
+# LAPACK = -lopenblas
+# BLAS   =
+
+MATH    = -lm
+LDFLAGS =
+LIB     = $(LDFLAGS) $(LAPACK) $(BLAS) $(MATH)
+
+# Library object files in SRC/
+OBJ_BACKEND = dsort2.o dstqrb.o trlan.o trlaux.o trlcore.o restart.o trlmap.o trl_comm_none.o
+OBJ_TRLED   = trled.o
+OBJ         = $(OBJ_TRLED) $(OBJ_BACKEND)

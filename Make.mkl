@@ -1,0 +1,48 @@
+############################################################
+# TRLED make include file: Intel oneAPI MKL (LP64, 32-bit int)
+# Usage: cp Make.mkl Make.inc
+# Note:  nuTRLan's Fortran BLAS/LAPACK interface uses 32-bit
+#        integers; always link LP64 MKL (not ILP64).
+############################################################
+
+# Compilers and tools (gcc/clang or Intel icx)
+CC      = cc
+LOADER  = $(CC)
+AR      = ar
+ARFLAGS = rcs
+
+# Compilation flags
+DEFS    = -DBLAS -DTRLAN_NO_SSTEP -D__CLK_CLOCK
+OPT     = -O3 -g -std=gnu11
+DEBUG   = -Wall -Wextra
+
+# Paths
+TRLED    = $(TOP)/libtrled.a
+MKLROOT ?= /opt/intel/oneapi/mkl/latest
+IOMPDIR ?= /opt/intel/oneapi/compiler/latest/mac/compiler/lib
+INC      = -I$(TOP)/INC -I$(MKLROOT)/include
+
+# Option 1 (default): single dynamic library mkl_rt (set MKL_NUM_THREADS
+# or MKL_THREADING_LAYER=SEQUENTIAL in the environment as needed)
+LDFLAGS = -L$(MKLROOT)/lib -Wl,-rpath,$(MKLROOT)/lib
+LAPACK  = -lmkl_rt
+BLAS    =
+
+# Option 2: explicit sequential MKL
+# LDFLAGS = -L$(MKLROOT)/lib -Wl,-rpath,$(MKLROOT)/lib
+# LAPACK  = -lmkl_intel_lp64 -lmkl_sequential -lmkl_core -lpthread -ldl
+# BLAS    =
+
+# Option 3: explicit Intel OpenMP multithreaded MKL
+# (on Linux, set IOMPDIR = /opt/intel/oneapi/compiler/latest/lib)
+# LDFLAGS = -L$(MKLROOT)/lib -L$(IOMPDIR) -Wl,-rpath,$(MKLROOT)/lib -Wl,-rpath,$(IOMPDIR)
+# LAPACK  = -lmkl_intel_lp64 -lmkl_intel_thread -lmkl_core -liomp5 -lpthread -ldl
+# BLAS    =
+
+MATH    = -lm
+LIB     = $(LDFLAGS) $(LAPACK) $(BLAS) $(MATH)
+
+# Library object files in SRC/
+OBJ_BACKEND = dsort2.o dstqrb.o trlan.o trlaux.o trlcore.o restart.o trlmap.o trl_comm_none.o
+OBJ_TRLED   = trled.o
+OBJ         = $(OBJ_TRLED) $(OBJ_BACKEND)

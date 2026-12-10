@@ -1,0 +1,33 @@
+############################################################
+# TRLED make include file: macOS (Clang + Apple Accelerate)
+# Usage: cp Make.macos Make.inc
+############################################################
+
+# Compilers and tools
+CC      = cc
+LOADER  = $(CC)
+AR      = ar
+ARFLAGS = rcs
+
+# Compilation flags
+# Required backend defines: LP64 Fortran BLAS, no s-step, 64-bit monotonic timer
+DEFS    = -DBLAS -DTRLAN_NO_SSTEP -D__CLK_CLOCK
+OPT     = -O3 -g -std=gnu11
+DEBUG   = -Wall -Wextra
+
+# Paths (TOP is set by the invoking Makefile)
+TRLED   = $(TOP)/libtrled.a
+INC     = -I$(TOP)/INC
+
+# External libraries (Apple Accelerate provides LP64 BLAS and LAPACK;
+# set VECLIB_MAXIMUM_THREADS in the environment to cap thread count)
+BLAS    =
+LAPACK  = -framework Accelerate
+MATH    = -lm
+LDFLAGS =
+LIB     = $(LDFLAGS) $(LAPACK) $(BLAS) $(MATH)
+
+# Library object files in SRC/
+OBJ_BACKEND = dsort2.o dstqrb.o trlan.o trlaux.o trlcore.o restart.o trlmap.o trl_comm_none.o
+OBJ_TRLED   = trled.o
+OBJ         = $(OBJ_TRLED) $(OBJ_BACKEND)

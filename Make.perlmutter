@@ -1,0 +1,37 @@
+############################################################
+# TRLED make include file: NERSC Perlmutter CPU (HPE Cray PE)
+# Usage: cp Make.perlmutter Make.inc
+#
+# On Perlmutter CPU nodes (2x AMD EPYC 7763), the Cray compiler
+# wrapper `cc` automatically links HPE Cray LibSci (LP64 BLAS
+# and LAPACK) when the `cray-libsci` module is loaded.
+############################################################
+
+# Cray C compiler wrapper
+CC      = cc
+LOADER  = $(CC)
+AR      = ar
+ARFLAGS = rcs
+
+# Compilation flags
+# Keep -fopenmp in OPT and LDFLAGS to link multithreaded Cray LibSci
+# (control thread count via OMP_NUM_THREADS); remove -fopenmp for serial LibSci.
+DEFS    = -DBLAS -DTRLAN_NO_SSTEP -D__CLK_CLOCK
+OPT     = -O3 -g -std=gnu11 -fopenmp
+DEBUG   = -Wall -Wextra
+
+# Paths
+TRLED   = $(TOP)/libtrled.a
+INC     = -I$(TOP)/INC
+
+# External libraries (Cray LibSci is linked automatically by `cc`)
+BLAS    =
+LAPACK  =
+MATH    = -lm
+LDFLAGS = -fopenmp
+LIB     = $(LDFLAGS) $(LAPACK) $(BLAS) $(MATH)
+
+# Library object files in SRC/
+OBJ_BACKEND = dsort2.o dstqrb.o trlan.o trlaux.o trlcore.o restart.o trlmap.o trl_comm_none.o
+OBJ_TRLED   = trled.o
+OBJ         = $(OBJ_TRLED) $(OBJ_BACKEND)

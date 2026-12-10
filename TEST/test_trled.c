@@ -62,7 +62,7 @@ static void original_operator(const int n, const int ncol,
 
 /* Independent checks use the original operator and all returned vectors,
  * including vector pairs belonging to different deflation batches. */
-static void verify_result(problem *p, int n, int wanted, int lde,
+static void verify_result(problem *p, int n, int wanted, int returned, int lde,
                             const double *values, const double *vectors,
                             const double *returned_residuals, double tolerance)
 {
@@ -73,11 +73,13 @@ static void verify_result(problem *p, int n, int wanted, int lde,
     double last = fabs(eigenvalue(p, n - 1));
     if (last > norm) norm = last;
     if (norm == 0) norm = 1;
-    for (int k = 0; k < wanted; ++k) {
+    for (int k = 0; k < returned; ++k) {
         const double *v = vectors + (size_t)k * lde;
-        if (fabs(values[k] - eigenvalue(p, k)) >= 1e-5)
-            fprintf(stderr, "kind=%d pair=%d got=%.12g expected=%.12g\n", p->kind, k+1, values[k], eigenvalue(p, k));
-        CHECK(fabs(values[k] - eigenvalue(p, k)) < 1e-5, "known smallest eigenvalue, with multiplicity");
+        if (k < wanted) {
+            if (fabs(values[k] - eigenvalue(p, k)) >= 1e-5)
+                fprintf(stderr, "kind=%d pair=%d got=%.12g expected=%.12g\n", p->kind, k+1, values[k], eigenvalue(p, k));
+            CHECK(fabs(values[k] - eigenvalue(p, k)) < 1e-5, "known smallest eigenvalue, with multiplicity");
+        }
         original_operator(n, 1, v, lde, av, n, p);
         double sum = 0;
         for (int i = 0; i < n; ++i) {
@@ -141,20 +143,22 @@ static void run_case_with_budget(const char *label, int kind, int n, int wanted,
         if (info.stat != 0)
             fprintf(stderr, "%s: status=%d (%s), nec=%d\n", label,
                       info.stat, trled_status_string(info.stat), info.nec);
-        CHECK(info.stat == 0 && info.nec == wanted, "complete factorization");
+        CHECK(info.stat == 0 && info.nec >= wanted && info.nec <= capacity,
+              "complete factorization (extra converged pairs kept while storage permits)");
         CHECK(info.ned == wanted && info.mvparam == &p, "caller configuration preserved");
         CHECK(info.matvec > 0 && p.calls > info.matvec, "solver counters and separate original-matrix checks");
         CHECK(!p.bad_dimensions, "callback leading dimensions are valid");
-        if (info.stat == 0 && info.nec == wanted)
-            verify_result(&p, n, wanted, lde, values, vectors,
-                              lwrk >= wanted ? work : NULL, info.tol);
+        const int returned = info.nec;
+        if (info.stat == 0 && returned >= wanted)
+            verify_result(&p, n, wanted, returned, lde, values, vectors,
+                              lwrk >= returned ? work : NULL, info.tol);
         CHECK(value_storage[0] == sentinel && value_storage[capacity+1] == sentinel, "eigenvalue boundary canaries");
         CHECK(vector_storage[0] == sentinel && vector_storage[vector_count+1] == sentinel, "eigenvector boundary canaries");
         CHECK(work_storage[0] == sentinel && work_storage[lwrk+1] == sentinel, "workspace boundary canaries");
         for (int col = 0; col < capacity; ++col) {
-            if (col >= wanted) CHECK(values[col] == sentinel, "unused eigenvalue slots untouched");
+            if (col >= returned) CHECK(values[col] == sentinel, "unused eigenvalue slots untouched");
             for (int row = 0; row < lde; ++row)
-                if (row >= n || col >= wanted)
+                if (row >= n || col >= returned)
                     CHECK(vectors[(size_t)col*lde+row] == sentinel, "leading-dimension padding and unused columns untouched");
         }
     }
@@ -231,13 +235,25 @@ int main(void)
     run_case("2D Laplacian with analytic spectrum", 4, 100, 12, 3, 40, 3, 1, 1);
     run_case("short workspace", 0, 96, 11, 3, 24, 2, 2, 1);
     run_case("repeated calls and automatic basis", 1, 64, 9, 3, 0, 4, 1, 20);
-    /* Computing another nominal 48-pair batch after filling the output used
-     * to exhaust this budget. The bounded final probe must still return the
-     * correct smallest set, verified independently above. The requested
-     * basis exceeds 64 so this also exercises releasing the large buffer
-     * before allocating the smaller consistency-check basis. */
-    run_case_with_budget("bounded final probe", 0, 512, 96, 2, 128,
+    run_case_with_budget("larger target with automatic basis", 0, 512, 96, 2, 128,
                             3, 1, 1, 1000);
+    /* Verify opt-in all-ones starting vector (info.guess = 0) for legacy
+     * driver reproduction on a non-degenerate spectrum. */
+    {
+        const int n = 96, wanted = 12, ndf = 3;
+        double vals[15], vecs[96 * 15], wrk[15];
+        problem p = {.kind = 1};
+        trl_info info;
+        trled_init_info(&info, n, wanted, ndf, 24, 1e-8, 200000);
+        info.guess = 0;
+        info.mvparam = &p;
+        trled(original_operator, &info, ndf, n, 15, vals, vecs, n, 15, wrk);
+        CHECK(info.stat == 0 && info.nec >= wanted && info.nec <= 15,
+              "all-ones starting vector converges on simple spectrum");
+        if (info.stat == 0 && info.nec >= wanted)
+            verify_result(&p, n, wanted, info.nec, n, vals, vecs, wrk, info.tol);
+        printf("checked opt-in all-ones starting vector (1 call)\n");
+    }
     invalid_inputs();
     if (failures) fprintf(stderr, "%d check(s) failed\n", failures);
     else printf("ALL TESTS PASSED\n");

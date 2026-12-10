@@ -88,11 +88,17 @@ static int overlap(const void *a, size_t asize, const void *b, size_t bsize)
     return aa < bb + bsize && bb < aa + asize;
 }
 
-static int basis_size(int n, int target, int requested)
+static int basis_minimum(int n, int target)
 {
     int minimum = target > n - 3 ? n : target + 3;
-    if (minimum < 5)
-        minimum = 5;
+    return minimum < 5 ? 5 : minimum;
+}
+
+/* Automatic choice (requested == 0): twice the batch target, as in the
+ * thesis; an explicit request is an absolute basis dimension. */
+static int basis_size(int n, int target, int requested)
+{
+    int minimum = basis_minimum(n, target);
     if (requested == 0) {
         long long preferred = 2LL * target;
         if (preferred < minimum)
@@ -187,7 +193,8 @@ static double residual_norm(trl_matvec op, void *param, int n,
     return scale == 0 ? 0 : scale * sqrt(sum);
 }
 
-static void initial_vector(double *vector, int n, unsigned int sequence)
+/* Deterministic pseudo-random starting vector (default, info->guess < 0). */
+static void random_vector(double *vector, int n, unsigned int sequence)
 {
     uint64_t state = UINT64_C(0x9e3779b97f4a7c15) ^ (uint64_t)n ^
                        ((uint64_t)sequence * UINT64_C(0xd1b54a32d192ed03));
@@ -233,6 +240,20 @@ void trled_init_info(trl_info *info, int nrow, int ned, int ndf,
     trl_init_info(info, nrow, basis, -1, batch, tol, 1, maxmv, -1);
     info->maxlan = basis;
     info->ned = ned;
+    /* Default to deterministic pseudo-random starting vectors per solve
+     * (analogous to nuTRLan's negative iguess, but reproducible). Callers
+     * may set info->guess = 0 to use the all-ones vector for exact
+     * reproduction of the legacy driver. */
+    info->guess = -1;
+}
+
+/* Number of Ritz pairs a single TRLan call may store beyond its target,
+ * as in the implementation used for the thesis experiments. */
+enum { RITZ_MARGIN = 50 };
+
+static int ritz_capacity(int nrow, int target)
+{
+    return target > nrow - RITZ_MARGIN ? nrow : target + RITZ_MARGIN;
 }
 
 void trled(trl_matvec op, trl_info *info, int ndf,
@@ -262,6 +283,9 @@ void trled(trl_matvec op, trl_info *info, int ndf,
     if (!op || !eval || !evec || ndf > total || settings.maxmv <= 0)
         return;
 
+    /* Algorithm 'TRLED': batch size k = ceil(ned/ndf). The basis of a batch
+     * is maxlan; the final, smaller batch uses a proportionally smaller
+     * basis (twice its target with the automatic choice). */
     const int nominal = ceil_div(total, ndf);
     const int basis = basis_size(nrow, nominal, settings.maxlan);
     if (basis < 0)
@@ -272,8 +296,7 @@ void trled(trl_matvec op, trl_info *info, int ndf,
         info->stat = TRLED_SIZE_OVERFLOW;
         return;
     }
-    int local_capacity = basis + 1;
-    int current_basis = basis;
+    const int local_capacity = ritz_capacity(nrow, nominal);
     size_t output_bytes, value_bytes, workspace_bytes, local_bytes;
     if (mev < 0 || !array_size((size_t)lde, (size_t)mev, &output_bytes) ||
         !array_size((size_t)mev, 1, &value_bytes) ||
@@ -288,15 +311,15 @@ void trled(trl_matvec op, trl_info *info, int ndf,
         overlap(evec, output_bytes, wrk, workspace_bytes))
         return;
 
-    /* Only the first column is an input to nuTRLan. Leave unused basis
+    /* Only the first column is an input to nuTRLan. Leave unused Ritz
      * storage untouched rather than committing the entire virtual buffer. */
     double *local_vectors = malloc(local_bytes);
     double *local_values = calloc((size_t)local_capacity, sizeof(double));
-    double *residuals = calloc((size_t)total, sizeof(double));
-    double *shifts = calloc((size_t)total, sizeof(double));
-    double *coefficients = calloc((size_t)total, sizeof(double));
+    double *residuals = calloc((size_t)mev, sizeof(double));
+    double *shifts = calloc((size_t)mev, sizeof(double));
+    double *coefficients = calloc((size_t)mev, sizeof(double));
     double *scratch = calloc((size_t)nrow, sizeof(double));
-    eigen_entry *order = calloc((size_t)total, sizeof(*order));
+    eigen_entry *order = calloc((size_t)mev, sizeof(*order));
     if (!local_vectors || !local_values || !residuals || !shifts ||
         !coefficients || !scratch || !order) {
         info->stat = TRLED_ALLOCATION_FAILURE;
@@ -306,59 +329,48 @@ void trled(trl_matvec op, trl_info *info, int ndf,
     shifted_operator state = {op, settings.mvparam, evec, lde, 0,
                                shifts, coefficients, 0};
     double scale = 0, anchor = 0, dummy_workspace = 0;
-    double inner_tolerance = settings.tol / 8;
-    if (inner_tolerance < DBL_EPSILON)
-        inner_tolerance = DBL_EPSILON;
+    int residual_exceeded = 0;
+    unsigned int sequence = 0;
     info->maxlan = basis;
     info->stat = TRLED_SUCCESS;
-    int spectrum_verified = 0;
-    unsigned int sequence = 0;
 
-    while (info->nec < total || !spectrum_verified) {
-        if (info->nec == nrow) break;
-        int remaining = total - info->nec;
-        int probe_target = nominal < 3 ? nominal : 3;
-        if (probe_target > nrow - total)
-            probe_target = nrow - total;
-        int wanted = remaining == 0 ? probe_target : remaining < nominal ? remaining : nominal;
-        if (remaining == 0 && current_basis > 64) {
-            /* A few smallest unrepresented pairs are enough for the final
-             * comparison. Using up to three improves the legacy backend's
-             * behavior near repeated eigenvalues over a one-pair solve.
-             * Release the large batch basis before allocating a small probe
-             * basis, especially while the output is now full. */
-            free(local_vectors);
-            free(local_values);
-            local_vectors = NULL;
-            local_values = NULL;
-            current_basis = 64;
-            local_capacity = current_basis + 1;
-            if (!array_size((size_t)nrow, (size_t)local_capacity, &local_bytes)) {
-                info->stat = TRLED_SIZE_OVERFLOW;
-                break;
-            }
-            local_vectors = malloc(local_bytes);
-            local_values = calloc((size_t)local_capacity, sizeof(double));
-            if (!local_vectors || !local_values) {
-                info->stat = TRLED_ALLOCATION_FAILURE;
-                break;
-            }
+    /* Every converged pair of every batch is retained and deflated, while
+     * the caller's storage (mev columns) permits. The loop ends once at
+     * least ned pairs have converged. */
+    while (info->nec < total) {
+        const int remaining = total - info->nec;
+        const int wanted = remaining < nominal ? remaining : nominal;
+        int current_basis = basis;
+        if (wanted < nominal) {
+            long long scaled = (long long)basis * wanted / nominal;
+            int minimum = basis_minimum(nrow, wanted);
+            current_basis = scaled < minimum ? minimum : (int)scaled;
         }
         int budget = settings.maxmv - info->matvec;
         if (budget <= 0) {
             info->stat = TRLED_NO_CONVERGENCE;
             break;
         }
+        if ((long long)wanted * nrow < budget)
+            budget = wanted * nrow;
+        const int capacity = ritz_capacity(nrow, wanted);
         trl_info batch;
         memset(&batch, 0, sizeof(batch));
-        trl_init_info(&batch, nrow, current_basis, -1, wanted, inner_tolerance,
+        trl_init_info(&batch, nrow, current_basis, -1, wanted, settings.tol,
                         settings.restart, budget, -1);
         batch.maxlan = current_basis;
         batch.gap = settings.gap;
         batch.verbose = settings.verbose;
         batch.mvparam = &state;
         memset(local_values, 0, (size_t)local_capacity * sizeof(double));
-        initial_vector(local_vectors, nrow, ++sequence);
+        /* Starting vector: deterministic pseudo-random per call by default
+         * (info->guess < 0, set by trled_init_info), or all ones when
+         * info->guess >= 0 (matches the legacy driver / nuTRLan guess=0). */
+        if (settings.guess < 0)
+            random_vector(local_vectors, nrow, ++sequence);
+        else
+            for (int i = 0; i < nrow; ++i)
+                local_vectors[i] = 1.0;
         /* Fail cleanly before entering the legacy solver for an invalid op. */
         double probe = residual_norm(op, settings.mvparam, nrow,
                                         local_vectors, 0, scratch);
@@ -368,12 +380,10 @@ void trled(trl_matvec op, trl_info *info, int ndf,
         }
         batch.guess = 1;
         state.count = info->nec;
-        trlan(apply_shifted, &batch, nrow, local_capacity,
+        trlan(apply_shifted, &batch, nrow, capacity,
                  local_values, local_vectors, nrow,
                  lwrk > 0 ? lwrk : 0, lwrk > 0 ? wrk : &dummy_workspace);
         add_statistics(info, &batch);
-        if (batch.maxlan > info->maxlan)
-            info->maxlan = batch.maxlan;
         if (state.nonfinite) {
             info->stat = TRLED_NONFINITE_RESULT;
             break;
@@ -386,11 +396,12 @@ void trled(trl_matvec op, trl_info *info, int ndf,
             info->stat = TRLED_NO_CONVERGENCE;
             break;
         }
-        if (batch.nec > local_capacity) {
+        if (batch.nec > capacity) {
             info->stat = TRLED_NONFINITE_RESULT;
             break;
         }
         if (scale == 0) {
+            /* Anorm and the shift anchor come from the first TRLan call. */
             if (!isfinite(batch.anrm) || batch.anrm < 0 ||
                 !isfinite(local_values[0])) {
                 info->stat = TRLED_NONFINITE_RESULT;
@@ -404,63 +415,38 @@ void trled(trl_matvec op, trl_info *info, int ndf,
                 break;
             }
         }
-        for (int k = 0; k < batch.nec; ++k) {
+        for (int k = 0; k < batch.nec && info->nec < mev; ++k) {
             double value = local_values[k];
-            if (!isfinite(value)) {
-                info->stat = TRLED_NONFINITE_RESULT;
-                break;
-            }
-            int index = info->nec;
-            if (info->nec == total) {
-                index = 0;
-                for (int j = 1; j < total; ++j)
-                    if (eval[j] > eval[index]) index = j;
-                double comparison_tolerance = settings.tol * scale;
-                if (value >= eval[index] - comparison_tolerance) {
-                    /* Under the backend's smallest-Ritz-pair contract, no
-                     * lower unrepresented pair remains. Removed candidates
-                     * are always >= the current largest retained value. */
-                    if (remaining == 0 && batch.nec >= wanted)
-                        spectrum_verified = 1;
-                    break;
-                }
-            }
             double *vector = local_vectors + (size_t)k * nrow;
             double residual = residual_norm(op, settings.mvparam, nrow,
                                                vector, value, scratch);
-            if (!isfinite(value) || !isfinite(residual)) {
-                info->stat = TRLED_NONFINITE_RESULT;
-                break;
-            }
-            if (residual / scale > settings.tol) {
-                info->stat = TRLED_RESIDUAL_FAILURE;
-                break;
-            }
             double shift = anchor - value;
-            if (!isfinite(shift)) {
+            if (!isfinite(value) || !isfinite(residual) || !isfinite(shift)) {
                 info->stat = TRLED_NONFINITE_RESULT;
                 break;
             }
+            if (residual / scale > settings.tol)
+                residual_exceeded = 1;
+            const int index = info->nec;
             memcpy(evec + (size_t)index * lde, vector,
                        (size_t)nrow * sizeof(double));
             eval[index] = value;
             residuals[index] = residual;
             shifts[index] = shift;
-            if (info->nec < total) ++info->nec;
+            ++info->nec;
         }
         if (info->stat != TRLED_SUCCESS)
             break;
-        if (batch.nec < wanted) {
-            info->stat = TRLED_NO_CONVERGENCE;
-            break;
-        }
     }
+    if (info->stat == TRLED_SUCCESS && residual_exceeded)
+        info->stat = TRLED_RESIDUAL_FAILURE;
 
 cleanup:
     if (order && scratch && residuals && info->nec > 1)
         sort_outputs(info->nec, nrow, lde, eval, evec, residuals, order, scratch);
-    if (residuals && wrk && lwrk >= info->nec && info->nec > 0)
-        memcpy(wrk, residuals, (size_t)info->nec * sizeof(double));
+    if (residuals && wrk && lwrk > 0 && info->nec > 0)
+        memcpy(wrk, residuals,
+                   (size_t)(lwrk < info->nec ? lwrk : info->nec) * sizeof(double));
     free(scratch);
     free(order);
     free(coefficients);
@@ -478,7 +464,7 @@ const char *trled_status_string(int status)
     case TRLED_ALLOCATION_FAILURE: return "allocation failure";
     case TRLED_NO_CONVERGENCE: return "iteration budget exhausted or incomplete convergence";
     case TRLED_NONFINITE_RESULT: return "nonfinite operator output or result";
-    case TRLED_RESIDUAL_FAILURE: return "original-operator residual exceeds tolerance";
+    case TRLED_RESIDUAL_FAILURE: return "all pairs returned, but some original-operator residual exceeds tolerance";
     case TRLED_SIZE_OVERFLOW: return "size exceeds wrapper or legacy-backend index limits";
     case TRLED_UNSUPPORTED: return "unsupported mode (requires serial, smallest eigenpairs, no MPK/checkpoints)";
     default: return "nuTRLan backend error";
