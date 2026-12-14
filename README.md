@@ -1,6 +1,6 @@
 # TRLED
 
-**TRLED** (Thick-Restart Lanczos with Explicit External Deflation) is a C software package for computing many eigenpairs of a large, sparse, real symmetric matrix.
+**TRLED** (**T**hick-**R**estart **L**anczos with **E**xplicit External **D**eflation) is a C software package for computing many eigenpairs of a large, sparse, real symmetric matrix.
 
 As the number of desired eigenpairs grows, thick-restart Lanczos (TRLan) [[1]](#references) becomes limited by reorthogonalization cost and projection subspace memory. TRLED combines TRLan with explicit external deflation (EED) to compute eigenpairs in batches. This keeps the projection subspace manageable under memory constraints and shifts the dominant cost from internal reorthogonalization to external sparse-plus-low-rank matrix-vector multiplication.
 
